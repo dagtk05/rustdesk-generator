@@ -19,7 +19,7 @@ mkdir -p "${OUTPUT_DIR}/logos"
 CONFIG_RESPONSE=$(curl -fsS -H "X-Build-Token: ${BUILD_TOKEN}" "${CONFIG_URL}")
 
 # Extract custom.txt content
-CUSTOM_TXT=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; sys.stdout.write(json.load(sys.stdin).get('customTxt',''))")
+CUSTOM_TXT=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; sys.stdout.write(json.load(sys.stdin).get('customTxt',''))" | tr -d '\r')
 if [ -n "${CUSTOM_TXT}" ]; then
   echo -n "${CUSTOM_TXT}" > "${OUTPUT_DIR}/custom.txt"
   echo "custom.txt written (${#CUSTOM_TXT} bytes)"
@@ -28,7 +28,7 @@ else
 fi
 
 # Extract public key
-PUBLIC_KEY=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; sys.stdout.write(json.load(sys.stdin).get('publicKey',''))")
+PUBLIC_KEY=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; sys.stdout.write(json.load(sys.stdin).get('publicKey',''))" | tr -d '\r')
 if [ -n "${PUBLIC_KEY}" ]; then
   echo -n "${PUBLIC_KEY}" > "${OUTPUT_DIR}/public-key.txt"
   echo "Public key: ${PUBLIC_KEY}"
@@ -36,8 +36,10 @@ else
   echo "No public key received"
 fi
 
-# Extract logo list and download each logo
-LOGOS=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; logos=json.load(sys.stdin).get('logos',[]); sys.stdout.write('\n'.join(logos))")
+# Extract logo list and download each logo.
+# NOTE: on Windows, Python's text-mode stdout turns '\n' into '\r\n' even with
+# sys.stdout.write(), so names are joined by a space and any '\r' is stripped.
+LOGOS=$(echo "${CONFIG_RESPONSE}" | python3 -c "import json,sys; logos=json.load(sys.stdin).get('logos',[]); sys.stdout.write(' '.join(logos))" | tr -d '\r')
 if [ -n "${LOGOS}" ]; then
   for LOGO in ${LOGOS}; do
     LOGO_URL="${BACKEND_URL}/logo/${LOGO}"
