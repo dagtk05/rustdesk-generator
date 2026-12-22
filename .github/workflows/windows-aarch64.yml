@@ -466,10 +466,36 @@ jobs:
         shell: bash
         run: |
           sed -i '/dpiAware/d' res/manifest.xml
+          # The installer expects "<app-name>.exe" inside the package (RustDesk's
+          # install_me() only XCOPYs the folder, it does not rename the exe), so for
+          # a custom app name the executable is packed under that name.
+          APP_NAME=""
+          if [ -f ./custom-config/custom.txt ]; then
+            APP_NAME=$(python3 - <<'PY' | tr -d '\r'
+          import base64, json, re
+          try:
+              raw = base64.b64decode(open('custom-config/custom.txt').read().strip())
+              name = json.loads(raw[64:]).get('app-name', '')
+          except Exception:
+              name = ''
+          print(re.sub(r'[^A-Za-z0-9._ -]', '', name).strip(), end='')
+          PY
+            )
+          fi
+          EXE_NAME="rustdesk.exe"
+          if [ -n "${APP_NAME}" ] && [ "${APP_NAME,,}" != "rustdesk" ]; then
+            EXE_NAME="${APP_NAME}.exe"
+            mv ./rustdesk/rustdesk.exe "./rustdesk/${EXE_NAME}"
+            echo "Packing executable as ${EXE_NAME}"
+          fi
           pushd ./libs/portable
           pip3 install -r requirements.txt
-          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/${EXE_NAME}"
           popd
+          # later steps (MSI) expect the stock name
+          if [ "${EXE_NAME}" != "rustdesk.exe" ]; then
+            mv "./rustdesk/${EXE_NAME}" ./rustdesk/rustdesk.exe
+          fi
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
 
