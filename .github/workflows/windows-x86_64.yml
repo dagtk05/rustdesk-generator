@@ -439,6 +439,31 @@ jobs:
           path: ./packer-template
           if-no-files-found: error
 
+      - name: Apply custom exe icon
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend-url != '' }}
+        shell: bash
+        run: |
+          ICO=./custom-config/logos/icon.ico
+          if [ -f "${ICO}" ]; then
+            # RuDeskPro.exe (self-extracting packer) and the MSI take their icon
+            # from res/icon.ico at build time (libs/portable/build.rs).
+            cp "${ICO}" ./res/icon.ico
+            echo "Replaced res/icon.ico"
+          else
+            echo "No custom icon.ico, keeping the default icon"
+          fi
+
+      - name: Set icon of the inner rustdesk.exe
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend-url != '' }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (Test-Path ./custom-config/logos/icon.ico) {
+            Invoke-WebRequest -Uri https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe -OutFile rcedit.exe
+            ./rcedit.exe ./rustdesk/rustdesk.exe --set-icon ./custom-config/logos/icon.ico
+            Write-Host "rustdesk.exe icon updated"
+          }
+
       - name: Build self-extracted executable
         shell: bash
         run: |
