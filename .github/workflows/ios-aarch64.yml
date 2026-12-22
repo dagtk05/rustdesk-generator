@@ -149,11 +149,11 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend-url != '' }}
         shell: bash
         run: |
-          find . -name "custom.txt" -type f | while read -r f; do
+          find . \( -path ./custom-config -o -path ./generator-scripts -o -path ./.git \) -prune -o -name "custom.txt" -type f -print | while read -r f; do
             dir=$(dirname "$f")
             mv "$f" "$dir/databk.txt"
           done
-          grep -rl "custom\.txt" --include="*.rs" --include="*.dart" --include="*.py" --include="*.h" --include="*.cpp" . | while read -r f; do
+          grep -rl "custom\.txt" --exclude-dir=custom-config --exclude-dir=generator-scripts --exclude-dir=.git --include="*.rs" --include="*.dart" --include="*.py" --include="*.h" --include="*.cpp" . | while read -r f; do
             sed -i "" 's/custom\.txt/databk.txt/g' "$f"
           done
 
