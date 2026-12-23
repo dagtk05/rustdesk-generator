@@ -462,13 +462,11 @@ jobs:
             Write-Host "rustdesk.exe icon updated"
           }
 
-      - name: Build self-extracted executable
+      - name: Resolve custom app name
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend-url != '' }}
         shell: bash
         run: |
-          sed -i '/dpiAware/d' res/manifest.xml
-          # The installer expects "<app-name>.exe" inside the package (RustDesk's
-          # install_me() only XCOPYs the folder, it does not rename the exe), so for
-          # a custom app name the executable is packed under that name.
+          # "app-name" lives inside the signed custom.txt: base64(64-byte signature + JSON)
           APP_NAME=""
           if [ -f ./custom-config/custom.txt ]; then
             APP_NAME=$(python3 - <<'PY' | tr -d '\r'
@@ -482,6 +480,21 @@ jobs:
           PY
             )
           fi
+          if [ -n "${APP_NAME}" ] && [ "${APP_NAME,,}" != "rustdesk" ]; then
+            echo "APP_NAME=${APP_NAME}" >> "$GITHUB_ENV"
+            echo "Custom app name: ${APP_NAME}"
+          else
+            echo "No custom app name, keeping RustDesk"
+          fi
+
+      - name: Build self-extracted executable
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          # The installer expects "<app-name>.exe" inside the package (RustDesk's
+          # install_me() only XCOPYs the folder, it does not rename the exe), so for
+          # a custom app name the executable is packed under that name.
+          # APP_NAME comes from the "Resolve custom app name" step (empty = default)
           EXE_NAME="rustdesk.exe"
           if [ -n "${APP_NAME}" ] && [ "${APP_NAME,,}" != "rustdesk" ]; then
             EXE_NAME="${APP_NAME}.exe"
@@ -499,6 +512,35 @@ jobs:
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.exe
 
+      - name: Brand MSI installer images
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.backend-url != '' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          ICON=./custom-config/logos/icon.png
+          if [ -f "${ICON}" ]; then
+            mkdir -p ./res/msi/Package/Resources
+            pip3 install pillow
+            python3 - <<'PY'
+          from PIL import Image
+          icon = Image.open('custom-config/logos/icon.png').convert('RGBA')
+          out = 'res/msi/Package/Resources/'
+          # banner shown on top of the installer pages (493x58): icon on the right
+          banner = Image.new('RGB', (493, 58), 'white')
+          b = icon.resize((50, 50), Image.LANCZOS)
+          banner.paste(b, (493 - 50 - 6, 4), b)
+          banner.save(out + 'WixUIBannerBmp.bmp')
+          # welcome/exit dialog picture (493x312): icon on the left panel
+          dlg = Image.new('RGB', (493, 312), 'white')
+          d = icon.resize((140, 140), Image.LANCZOS)
+          dlg.paste(d, (12, 20), d)
+          dlg.save(out + 'WixUIDialogBmp.bmp')
+          print('MSI banner images written')
+          PY
+          else
+            echo "No icon.png, keeping default MSI images"
+          fi
+
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
         with:
@@ -514,13 +556,23 @@ jobs:
         # is x64 / ARM64; the produced Package.msi is globbed since its bin/<platform>/ dir varies.
         run: |
           pushd ./res/msi
-          python preprocess.py --arp -d ../../rustdesk
+          # preprocess.py expects "<app-name>.exe" in the dist folder and bakes the
+          # name into install path, product name, shortcuts and ARP entries.
+          $appArgs = @()
+          if ($env:APP_NAME) {
+            Rename-Item -Path ../../rustdesk/rustdesk.exe -NewName "$($env:APP_NAME).exe"
+            $appArgs = @('--app-name', $env:APP_NAME, '--manufacturer', $env:APP_NAME)
+          }
+          python preprocess.py --arp -d ../../rustdesk @appArgs
           nuget restore msi.sln
           $msiPlatform = if ('${{ matrix.job.arch }}' -eq 'aarch64') { 'ARM64' } else { 'x64' }
           msbuild msi.sln -p:Configuration=Release -p:Platform=$msiPlatform /p:TargetVersion=Windows10
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
           mv $msi.FullName ../../SignOutput/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.msi
           sha256sum ../../SignOutput/rustdesk-*.msi
+          if ($env:APP_NAME) {
+            Rename-Item -Path "../../rustdesk/$($env:APP_NAME).exe" -NewName rustdesk.exe
+          }
 
       - name: Build pre-built MSI template
         # Two things this works around: preprocess.py rewrites res/msi in place, so the
